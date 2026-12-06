@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Christmas Advent Calendar</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{
+  --bg:#0a0a0c; --panel:#141417; --panel2:#1c1c20; --border:#2a2a2f;
+  --gold:#d4af37; --gold-soft:#f0d875; --text:#f0ede4; --muted:#9a968c;
+  --green:#4caf6f; --red:#e05c5c;
+  color-scheme: dark;
+}
+*{box-sizing:border-box;}
+html,body{height:100%;margin:0;}
+body{
+  background:var(--bg); color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+.wrap{max-width:1100px;margin:0 auto;padding:24px 16px 60px;}
+h1{font-size:1.6rem;margin:0 0 4px;background:linear-gradient(135deg,var(--gold-soft),var(--gold));-webkit-background-clip:text;background-clip:text;color:transparent;}
+.sub{color:var(--muted);margin:0 0 24px;font-size:.9rem;}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:18px;margin-bottom:16px;}
+.btn{
+  background:linear-gradient(135deg,var(--gold),#b8912c); color:#1a1200; border:none;
+  padding:12px 22px; border-radius:10px; font-weight:700; cursor:pointer; font-size:.95rem;
+}
+.btn:hover{filter:brightness(1.08);}
+.btn-ghost{background:transparent;border:1px solid var(--border);color:var(--text);padding:8px 14px;border-radius:8px;cursor:pointer;font-size:.85rem;}
+.grid-doors{display:grid;grid-template-columns:repeat(auto-fill,minmax(70px,1fr));gap:10px;}
+.door{aspect-ratio:1;border-radius:10px;border:1px solid var(--border);background:var(--panel2);
+  display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.1rem;cursor:pointer;color:var(--gold-soft);}
+.door:hover{border-color:var(--gold);}
+.door.opened{background:#1a1a14;color:var(--muted);cursor:default;border-color:#3a3420;}
+.door.locked{opacity:.35;cursor:not-allowed;}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px;}
+.stat{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px;}
+.stat .num{font-size:1.5rem;font-weight:800;color:var(--gold-soft);}
+.stat .lbl{font-size:.78rem;color:var(--muted);}
+table{width:100%;border-collapse:collapse;font-size:.85rem;}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--border);}
+th{color:var(--muted);font-weight:600;font-size:.75rem;text-transform:uppercase;}
+.row{display:flex;align-items:center;gap:8px;}
+.avatar{width:26px;height:26px;border-radius:50%;background:var(--panel2);}
+input,select{background:var(--panel2);border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:8px;font-size:.85rem;}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px;}
+.tag{display:inline-block;padding:2px 8px;border-radius:6px;background:#2a230f;color:var(--gold-soft);font-size:.72rem;border:1px solid #3a2f14;}
+.topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;flex-wrap:wrap;gap:10px;}
+.scrollbox{overflow-x:auto;}
+.notice{background:#241c0c;border:1px solid #4a3a16;color:var(--gold-soft);padding:12px 14px;border-radius:10px;font-size:.85rem;}
+@media (prefers-color-scheme: light){:root:not([data-theme="light"]){}}
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <div class="topbar">
+    <div>
+      <h1>🎄 Christmas Advent Calendar</h1>
+      <p class="sub">Cup-Qualifier – melde dich mit Discord an und öffne dein heutiges Türchen</p>
+    </div>
+    <div id="auth-area"></div>
+  </div>
+
+  <div id="config-notice" class="notice" style="display:none;">
+    Supabase ist noch nicht konfiguriert. Trage unten im Script <code>SUPABASE_URL</code> und <code>SUPABASE_ANON_KEY</code> ein.
+  </div>
+
+  <div id="content"></div>
+</div>
+
+<script>
+// ====== KONFIGURATION: hier eure Supabase-Zugangsdaten eintragen ======
+const SUPABASE_URL = "https://sraiblryvkynrozatmlh.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_6XjndPZOCTLi1Pw-QN2zRA_PYUNxM-A";
+// =========================================================================
+
+const REWARDS = [
+  { id: "christmas_role", label: "🎅 Christmas Role", tickets: 1 },
+  { id: "move_role", label: "🏃 Move Role", tickets: 1 },
+  { id: "tweak_5", label: "💶 5€ Tweak", tickets: 2 },
+  { id: "finale_100", label: "🏆 100€ Cup Finale Qualifier", tickets: 5 },
+];
+
+let supabase, session = null, isAdmin = false;
+const authArea = document.getElementById("auth-area");
+const content = document.getElementById("content");
+const notice = document.getElementById("config-notice");
+
+function configured(){ return !SUPABASE_URL.includes("DEIN-PROJEKT") && !SUPABASE_ANON_KEY.includes("DEIN_ANON_KEY"); }
+
+async function init(){
+  if(!configured()){ notice.style.display="block"; renderLoggedOut(); return; }
+  supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const { data } = await supabase.auth.getSession();
+  session = data.session;
+  supabase.auth.onAuthStateChange((_e, s)=>{ session = s; boot(); });
+  await boot();
+}
+
+async function boot(){
+  if(!session){ renderLoggedOut(); return; }
+  const discordId = session.user.user_metadata.provider_id || session.user.user_metadata.sub;
+  const username = session.user.user_metadata.full_name || session.user.user_metadata.name || "Unbekannt";
+  const avatar = session.user.user_metadata.avatar_url || "";
+
+  try{
+    const { data: adminRow } = await supabase.from("admin_whitelist").select("discord_id").eq("discord_id", discordId).maybeSingle();
+    isAdmin = !!adminRow;
+  }catch(e){ isAdmin = false; }
+
+  await supabase.from("participants").upsert({
+    discord_id: discordId, discord_username: username, avatar_url: avatar, last_activity: new Date().toISOString()
+  }, { onConflict: "discord_id" });
+
+  renderAuthHeader(username, avatar);
+  if(isAdmin){ renderAdmin(); } else { renderCalendar(discordId); }
+}
+
+function renderAuthHeader(username, avatar){
+  authArea.innerHTML = `
+    <div class="row">
+      ${avatar?`<img class="avatar" src="${avatar}">`:""}
+      <span>${escapeHtml(username)}</span>
+      ${isAdmin?'<span class="tag">ADMIN</span>':''}
+      <button class="btn-ghost" id="logoutBtn">Logout</button>
+    </div>`;
+  document.getElementById("logoutBtn").onclick = async ()=>{ await supabase.auth.signOut(); };
+}
+
+function renderLoggedOut(){
+  authArea.innerHTML = `<button class="btn" id="loginBtn">Mit Discord anmelden</button>`;
+  if(configured()){
+    document.getElementById("loginBtn").onclick = async ()=>{
+      await supabase.auth.signInWithOAuth({ provider: "discord", options:{ redirectTo: window.location.href } });
+    };
+  }
+  content.innerHTML = `<div class="card"><p class="sub">Melde dich mit Discord an, um dein Türchen zu öffnen.</p></div>`;
+}
+
+async function renderCalendar(discordId){
+  const { data: myDraws } = await supabase.from("draws").select("door_number, reward, tickets_won").eq("discord_id", discordId);
+  const opened = new Map((myDraws||[]).map(d=>[d.door_number, d]));
+  const today = new Date();
+  const todayDoor = (today.getMonth()===11) ? today.getDate() : 24;
+
+  let doorsHtml = "";
+  for(let i=1;i<=24;i++){
+    const d = opened.get(i);
+    const locked = i > todayDoor;
+    const cls = d ? "door opened" : (locked ? "door locked" : "door");
+    doorsHtml += `<div class="${cls}" data-door="${i}" ${d||locked?"":'onclick="openDoor('+i+')"'}>${d?"✓":i}</div>`;
+  }
+
+  content.innerHTML = `
+    <div class="card">
+      <div class="grid-doors">${doorsHtml}</div>
+    </div>
+    <div class="card" id="result-card" style="display:none;"></div>
+  `;
+  window.openDoor = async (doorNum) => {
+    const reward = REWARDS[Math.floor(Math.random()*REWARDS.length)];
+    const { error } = await supabase.from("draws").insert({
+      discord_id: discordId, door_number: doorNum, reward: reward.id, tickets_won: reward.tickets
+    });
+    if(error){ alert("Türchen konnte nicht geöffnet werden: " + error.message); return; }
+    document.getElementById("result-card").style.display="block";
+    document.getElementById("result-card").innerHTML = `<h3>Türchen ${doorNum} geöffnet! 🎉</h3><p>Du hast gewonnen: <strong>${reward.label}</strong> (+${reward.tickets} Tickets)</p>`;
+    renderCalendar(discordId);
+  };
+}
+
+async function renderAdmin(){
+  const { data: draws } = await supabase.from("draws").select("*, participants(discord_username, avatar_url)").order("created_at", { ascending:false }).limit(200);
+  const { data: participants } = await supabase.from("participants").select("*").order("total_tickets", { ascending:false });
+
+  const rewardCounts = {};
+  let totalTickets = 0;
+  (draws||[]).forEach(d=>{ rewardCounts[d.reward] = (rewardCounts[d.reward]||0)+1; totalTickets += d.tickets_won||0; });
+
+  content.innerHTML = `
+    <div class="stats">
+      <div class="stat"><div class="num">${participants?.length||0}</div><div class="lbl">Teilnehmer</div></div>
+      <div class="stat"><div class="num">${draws?.length||0}</div><div class="lbl">Ziehungen gesamt</div></div>
+      <div class="stat"><div class="num">${totalTickets}</div><div class="lbl">Tickets verteilt</div></div>
+      ${REWARDS.map(r=>`<div class="stat"><div class="num">${rewardCounts[r.id]||0}</div><div class="lbl">${r.label}</div></div>`).join("")}
+    </div>
+
+    <div class="card">
+      <div class="toolbar">
+        <input id="searchInput" placeholder="Nach Discord-Namen suchen...">
+        <select id="rewardFilter">
+          <option value="">Alle Rewards</option>
+          ${REWARDS.map(r=>`<option value="${r.id}">${r.label}</option>`).join("")}
+        </select>
+      </div>
+      <h3>Live Activity</h3>
+      <div class="scrollbox"><table id="liveTable">
+        <thead><tr><th>Nutzer</th><th>Türchen</th><th>Reward</th><th>Tickets</th><th>Zeitpunkt</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+
+    <div class="card">
+      <h3>Teilnehmerübersicht</h3>
+      <div class="scrollbox"><table>
+        <thead><tr><th>Username</th><th>Discord ID</th><th>Türchen geöffnet</th><th>Tickets</th><th>Letzte Aktivität</th></tr></thead>
+        <tbody>
+          ${(participants||[]).map(p=>`<tr>
+            <td>${escapeHtml(p.discord_username)}</td>
+            <td style="color:var(--muted)">${p.discord_id}</td>
+            <td>${p.total_doors_opened ?? "-"}</td>
+            <td>${p.total_tickets ?? 0}</td>
+            <td>${p.last_activity ? new Date(p.last_activity).toLocaleString("de-DE") : "-"}</td>
+          </tr>`).join("")}
+        </tbody>
+      </table></div>
+    </div>
+  `;
+
+  const allDraws = draws||[];
+  function renderLive(){
+    const search = document.getElementById("searchInput").value.toLowerCase();
+    const filter = document.getElementById("rewardFilter").value;
+    const rows = allDraws.filter(d=>{
+      const name = d.participants?.discord_username?.toLowerCase() || "";
+      return name.includes(search) && (!filter || d.reward===filter);
+    });
+    document.querySelector("#liveTable tbody").innerHTML = rows.map(d=>{
+      const r = REWARDS.find(x=>x.id===d.reward);
+      return `<tr>
+        <td class="row">${d.participants?.avatar_url?`<img class="avatar" src="${d.participants.avatar_url}">`:""} ${escapeHtml(d.participants?.discord_username||d.discord_id)}</td>
+        <td>${d.door_number}</td>
+        <td>${r?r.label:d.reward}</td>
+        <td>${d.tickets_won}</td>
+        <td>${new Date(d.created_at).toLocaleString("de-DE")}</td>
+      </tr>`;
+    }).join("");
+  }
+  document.getElementById("searchInput").addEventListener("input", renderLive);
+  document.getElementById("rewardFilter").addEventListener("change", renderLive);
+  renderLive();
+}
+
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, m=>({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m])); }
+
+init();
+</script>
+</body>
+</html>
